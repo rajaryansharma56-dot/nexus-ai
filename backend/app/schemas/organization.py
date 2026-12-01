@@ -1,5 +1,6 @@
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, ConfigDict
 
@@ -25,3 +26,7 @@ class OrganizationMemberPublic(BaseModel):
     email: str
     role: str
     joined_at: datetime
+
+
+class MemberRoleUpdate(BaseModel):
+    role: Literal["admin", "member"]

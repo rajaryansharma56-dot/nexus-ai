@@ -6,6 +6,7 @@ from html import escape
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
 from app.dependencies import get_db
@@ -29,6 +30,7 @@ from app.schemas.organization import (
     OrganizationCreate,
     OrganizationPublic,
     OrganizationMemberPublic,
+    MemberRoleUpdate,
 )
 
 from app.schemas.invitation import (
@@ -72,6 +74,31 @@ from app.routers.dashboard import router as dashboard_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+def _revoke_pending_invitation(
+    db: Session,
+    invitation_id: int,
+) -> bool:
+    """Revoke an invitation only if it remains pending."""
+
+    db.rollback()
+
+    result = db.execute(
+        update(OrganizationInvitation)
+        .where(
+            OrganizationInvitation.id == invitation_id,
+            OrganizationInvitation.accepted_at.is_(None),
+            OrganizationInvitation.revoked_at.is_(None),
+        )
+        .values(
+            revoked_at=datetime.now(timezone.utc)
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+    db.commit()
+
+    return result.rowcount == 1
+
 
 
 # ==================================================
@@ -590,8 +617,7 @@ def invite_organization_member(
         logger.exception("INVITATION EMAIL DELIVERY FAILED")
 
         try:
-            invitation.revoked_at = datetime.now(timezone.utc)
-            db.commit()
+            _revoke_pending_invitation(db, invitation.id)
 
         except Exception:
             db.rollback()
@@ -606,8 +632,7 @@ def invite_organization_member(
         logger.error("Unexpected email service response")
 
         try:
-            invitation.revoked_at = datetime.now(timezone.utc)
-            db.commit()
+            _revoke_pending_invitation(db, invitation.id)
         except Exception:
             db.rollback()
             logger.exception("FAILED TO REVOKE INVALID INVITATION")
@@ -640,8 +665,7 @@ def invite_organization_member(
         logger.error("Email service returned an invalid delivery result")
 
         try:
-            invitation.revoked_at = datetime.now(timezone.utc)
-            db.commit()
+            _revoke_pending_invitation(db, invitation.id)
         except Exception:
             db.rollback()
             logger.exception("FAILED TO REVOKE INVALID INVITATION")
@@ -943,6 +967,65 @@ def check_organization_owner(
 
 
 # ==================================================
+# ==================================================
+# UPDATE ORGANIZATION MEMBER ROLE
+# ==================================================
+
+@app.patch("/organizations/{organization_id}/members/{user_id}/role")
+def update_organization_member_role(
+    organization_id: int,
+    user_id: int,
+    role_data: MemberRoleUpdate,
+    db: Session = Depends(get_db),
+    membership: OrganizationMember = Depends(
+        require_organization_permission(
+            OrganizationPermission.CHANGE_MEMBER_ROLES
+        )
+    ),
+):
+    target_membership = (
+        db.query(OrganizationMember)
+        .filter(
+            OrganizationMember.organization_id == organization_id,
+            OrganizationMember.user_id == user_id,
+        )
+        .with_for_update()
+        .first()
+    )
+
+    if target_membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Organization member not found.",
+        )
+
+    if target_membership.role == "owner":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The organization owner's role cannot be changed.",
+        )
+
+    try:
+        target_membership.role = role_data.role
+
+        db.commit()
+        db.refresh(target_membership)
+
+        return {
+            "message": "Member role updated successfully.",
+            "user_id": target_membership.user_id,
+            "role": target_membership.role,
+        }
+
+    except Exception:
+        db.rollback()
+        logger.exception("MEMBER ROLE UPDATE FAILED")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to update member role.",
+        )
+
 # DELETE ORGANIZATION
 # ==================================================
 

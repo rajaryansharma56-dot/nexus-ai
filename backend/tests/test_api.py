@@ -47,6 +47,9 @@ def override_get_db():
 # API INTEGRATION TESTS
 # ==================================================
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 class TestNexusAPI(unittest.TestCase):
 
     @classmethod
@@ -287,6 +290,72 @@ class TestNexusAPI(unittest.TestCase):
         response = self.client.get("/organizations")
 
         self.assertIn(response.status_code, (401, 403))
+
+    def test_malformed_jwt_is_rejected(self):
+
+        headers = {
+            "Authorization": "Bearer this-is-not-a-valid-jwt"
+        }
+
+        response = self.client.get(
+            "/organizations",
+            headers=headers,
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_invalid_jwt_signature_is_rejected(self):
+
+        user_id = self.create_verified_user(
+            "invalid_signature@example.com"
+        )
+
+        token = create_access_token(user_id)
+
+        token_parts = token.split(".")
+        token_parts[2] = "invalidsignature"
+
+        invalid_token = ".".join(token_parts)
+
+        response = self.client.get(
+            "/organizations",
+            headers={
+                "Authorization": f"Bearer {invalid_token}"
+            },
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_expired_jwt_is_rejected(self):
+
+        user_id = self.create_verified_user(
+            "expired_token@example.com"
+        )
+
+        with patch("app.token.ACCESS_TOKEN_EXPIRE_MINUTES", -1):
+            expired_token = create_access_token(user_id)
+
+        response = self.client.get(
+            "/organizations",
+            headers={
+                "Authorization": f"Bearer {expired_token}"
+            },
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_jwt_for_nonexistent_user_is_rejected(self):
+
+        token = create_access_token(999999)
+
+        response = self.client.get(
+            "/organizations",
+            headers={
+                "Authorization": f"Bearer {token}"
+            },
+        )
+
+        self.assertEqual(response.status_code, 401)
 
     # --------------------------------------------------
     # DASHBOARD
@@ -562,6 +631,84 @@ class TestNexusAPI(unittest.TestCase):
             db.close()
 
     # --------------------------------------------------
+    @patch("app.main.send_email")
+    def test_email_failure_does_not_revoke_accepted_invitation(
+        self,
+        mock_send_email,
+    ):
+        owner_id = self.create_verified_user("race-owner@example.com")
+        recipient_id = self.create_verified_user("race-recipient@example.com")
+
+        organization_id = self.create_organization(
+            owner_id,
+            "Email Failure Race Organization",
+        )
+
+        acceptance_result = {}
+
+        def accept_then_fail(**kwargs):
+            html_content = kwargs["html_content"]
+
+            token = (
+                html_content
+                .split(
+                    "Use the following invitation token to accept:</p>"
+                )[1]
+                .split("<strong>", 1)[1]
+                .split("</strong>", 1)[0]
+            )
+
+            acceptance_response = self.client.post(
+                "/invitations/accept",
+                json={"token": token},
+                headers=self.get_auth_headers(recipient_id),
+            )
+
+            acceptance_result["status_code"] = acceptance_response.status_code
+
+            raise RuntimeError("Simulated email delivery failure")
+
+        mock_send_email.side_effect = accept_then_fail
+
+        response = self.client.post(
+            f"/organizations/{organization_id}/invitations",
+            json={
+                "email": "race-recipient@example.com",
+                "role": "member",
+            },
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(acceptance_result["status_code"], 200)
+
+        db = TestingSessionLocal()
+        try:
+            invitation = (
+                db.query(OrganizationInvitation)
+                .filter(
+                    OrganizationInvitation.organization_id == organization_id,
+                    OrganizationInvitation.email == "race-recipient@example.com",
+                )
+                .first()
+            )
+
+            self.assertIsNotNone(invitation)
+            self.assertIsNotNone(invitation.accepted_at)
+            self.assertIsNone(invitation.revoked_at)
+
+            membership = (
+                db.query(OrganizationMember)
+                .filter(
+                    OrganizationMember.organization_id == organization_id,
+                    OrganizationMember.user_id == recipient_id,
+                )
+                .first()
+            )
+
+            self.assertIsNotNone(membership)
+        finally:
+            db.close()
     # ADMIN INVITATION PERMISSIONS
     # --------------------------------------------------
 
@@ -1178,6 +1325,348 @@ class TestNexusAPI(unittest.TestCase):
 
         self.assertEqual(response.status_code, 409)
 
+    # --------------------------------------------------
+    # ORGANIZATION OWNER AUTHORIZATION
+    # --------------------------------------------------
+
+    def test_owner_can_access_owner_check(self):
+
+        owner_id = self.create_verified_user(
+            "owner_check@example.com"
+        )
+
+        headers = self.get_auth_headers(owner_id)
+
+        create_response = self.client.post(
+            "/organizations",
+            json={"name": "Owner Check Organization"},
+            headers=headers,
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+
+        organization_id = create_response.json()["id"]
+
+        response = self.client.get(
+            f"/organizations/{organization_id}/owner-check",
+            headers=headers,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["role"], "owner")
+
+    def test_unauthorized_user_cannot_access_owner_check(self):
+
+        owner_id = self.create_verified_user(
+            "owner_private@example.com"
+        )
+
+        other_user_id = self.create_verified_user(
+            "outsider@example.com"
+        )
+
+        owner_headers = self.get_auth_headers(owner_id)
+        other_headers = self.get_auth_headers(other_user_id)
+
+        create_response = self.client.post(
+            "/organizations",
+            json={"name": "Private Organization"},
+            headers=owner_headers,
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+
+        organization_id = create_response.json()["id"]
+
+        response = self.client.get(
+            f"/organizations/{organization_id}/owner-check",
+            headers=other_headers,
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_owner_can_delete_organization(self):
+
+        owner_id = self.create_verified_user(
+            "delete-owner@example.com"
+        )
+
+        organization_id = self.create_organization(
+            owner_id,
+            "Owner Deletion Test"
+        )
+
+        response = self.client.delete(
+            f"/organizations/{organization_id}",
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["message"],
+            "Organization deleted successfully.",
+        )
+
+
+    def test_admin_cannot_delete_organization(self):
+
+        owner_id = self.create_verified_user(
+            "delete-admin-owner@example.com"
+        )
+
+        admin_id = self.create_verified_user(
+            "delete-admin@example.com"
+        )
+
+        organization_id = self.create_organization(
+            owner_id,
+            "Admin Deletion Test"
+        )
+
+        self.add_organization_member(
+            organization_id,
+            admin_id,
+            "admin",
+        )
+
+        response = self.client.delete(
+            f"/organizations/{organization_id}",
+            headers=self.get_auth_headers(admin_id),
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+        owner_check = self.client.get(
+            f"/organizations/{organization_id}/owner-check",
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(owner_check.status_code, 200)
+
+
+    def test_member_cannot_delete_organization(self):
+
+        owner_id = self.create_verified_user(
+            "delete-member-owner@example.com"
+        )
+
+        member_id = self.create_verified_user(
+            "delete-member@example.com"
+        )
+
+        organization_id = self.create_organization(
+            owner_id,
+            "Member Deletion Test"
+        )
+
+        self.add_organization_member(
+            organization_id,
+            member_id,
+            "member",
+        )
+
+        response = self.client.delete(
+            f"/organizations/{organization_id}",
+            headers=self.get_auth_headers(member_id),
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+        owner_check = self.client.get(
+            f"/organizations/{organization_id}/owner-check",
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(owner_check.status_code, 200)
+
+    def test_simultaneous_invitation_acceptance(self):
+
+        user_id = self.create_verified_user(
+            "concurrent-member@example.com"
+        )
+
+        invitation_id, token, organization_id = (
+            self.create_test_invitation(
+                "concurrent-member@example.com",
+                "member",
+            )
+        )
+
+        barrier = Barrier(2)
+
+        def accept_invitation():
+
+            with TestClient(app) as client:
+
+                barrier.wait()
+
+                return client.post(
+                    "/invitations/accept",
+                    json={"token": token},
+                    headers=self.get_auth_headers(user_id),
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+
+            futures = [
+                executor.submit(accept_invitation),
+                executor.submit(accept_invitation),
+            ]
+
+            responses = [
+                future.result()
+                for future in futures
+            ]
+
+        status_codes = sorted(
+            response.status_code
+            for response in responses
+        )
+
+        self.assertEqual(status_codes, [200, 409])
+
+        db = TestingSessionLocal()
+
+        try:
+
+            memberships = db.query(OrganizationMember).filter(
+                OrganizationMember.organization_id == organization_id,
+                OrganizationMember.user_id == user_id,
+            ).all()
+
+            invitation = db.query(OrganizationInvitation).filter(
+                OrganizationInvitation.id == invitation_id
+            ).first()
+
+            self.assertEqual(len(memberships), 1)
+            self.assertIsNotNone(invitation.accepted_at)
+
+        finally:
+            db.close()
+
+
+    # --------------------------------------------------
+    # ORGANIZATION MEMBER ROLE UPDATE
+    # --------------------------------------------------
+
+    def test_owner_can_update_member_role(self):
+
+        owner_id = self.create_verified_user("role-owner@example.com")
+        member_id = self.create_verified_user("role-member@example.com")
+
+        organization_id = self.create_organization(
+            owner_id, "Role Update Test"
+        )
+
+        self.add_organization_member(organization_id, member_id, "member")
+
+        promote_response = self.client.patch(
+            f"/organizations/{organization_id}/members/{member_id}/role",
+            json={"role": "admin"},
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(promote_response.status_code, 200)
+        self.assertEqual(promote_response.json()["role"], "admin")
+
+        demote_response = self.client.patch(
+            f"/organizations/{organization_id}/members/{member_id}/role",
+            json={"role": "member"},
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(demote_response.status_code, 200)
+        self.assertEqual(demote_response.json()["role"], "member")
+
+    def test_admin_cannot_update_member_role(self):
+
+        owner_id = self.create_verified_user("role-admin-owner@example.com")
+        admin_id = self.create_verified_user("role-admin@example.com")
+        member_id = self.create_verified_user("role-admin-target@example.com")
+
+        organization_id = self.create_organization(
+            owner_id, "Admin Role Restriction Test"
+        )
+
+        self.add_organization_member(organization_id, admin_id, "admin")
+        self.add_organization_member(organization_id, member_id, "member")
+
+        response = self.client.patch(
+            f"/organizations/{organization_id}/members/{member_id}/role",
+            json={"role": "admin"},
+            headers=self.get_auth_headers(admin_id),
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_member_cannot_update_member_role(self):
+
+        owner_id = self.create_verified_user("role-member-owner@example.com")
+        actor_id = self.create_verified_user("role-member-actor@example.com")
+        target_id = self.create_verified_user("role-member-target@example.com")
+
+        organization_id = self.create_organization(
+            owner_id, "Member Role Restriction Test"
+        )
+
+        self.add_organization_member(organization_id, actor_id, "member")
+        self.add_organization_member(organization_id, target_id, "member")
+
+        response = self.client.patch(
+            f"/organizations/{organization_id}/members/{target_id}/role",
+            json={"role": "admin"},
+            headers=self.get_auth_headers(actor_id),
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_owner_role_cannot_be_changed(self):
+
+        owner_id = self.create_verified_user("protected-role-owner@example.com")
+
+        organization_id = self.create_organization(
+            owner_id, "Protected Owner Role Test"
+        )
+
+        response = self.client.patch(
+            f"/organizations/{organization_id}/members/{owner_id}/role",
+            json={"role": "member"},
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_role_update_member_not_found(self):
+
+        owner_id = self.create_verified_user("missing-role-owner@example.com")
+
+        organization_id = self.create_organization(
+            owner_id, "Missing Member Role Test"
+        )
+
+        response = self.client.patch(
+            f"/organizations/{organization_id}/members/999999/role",
+            json={"role": "admin"},
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_role_update_rejects_invalid_role(self):
+
+        owner_id = self.create_verified_user("invalid-role-owner@example.com")
+
+        organization_id = self.create_organization(
+            owner_id, "Invalid Role Test"
+        )
+
+        response = self.client.patch(
+            f"/organizations/{organization_id}/members/999999/role",
+            json={"role": "superadmin"},
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(response.status_code, 422)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
