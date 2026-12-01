@@ -1,5 +1,10 @@
+
 from enum import Enum
 
+
+# ==================================================
+# ORGANIZATION ROLES
+# ==================================================
 
 class OrganizationRole(str, Enum):
     OWNER = "owner"
@@ -7,7 +12,12 @@ class OrganizationRole(str, Enum):
     MEMBER = "member"
 
 
+# ==================================================
+# ORGANIZATION PERMISSIONS
+# ==================================================
+
 class OrganizationPermission(str, Enum):
+
     # Organization access
     VIEW_ORGANIZATION = "view_organization"
     VIEW_MEMBERS = "view_members"
@@ -39,12 +49,18 @@ class OrganizationPermission(str, Enum):
     TRANSFER_OWNERSHIP = "transfer_ownership"
 
 
+# ==================================================
+# ROLE PERMISSION MAPPING
+# ==================================================
+
 ROLE_PERMISSIONS = {
+
     OrganizationRole.OWNER: frozenset(
         OrganizationPermission
     ),
 
     OrganizationRole.ADMIN: frozenset({
+
         OrganizationPermission.VIEW_ORGANIZATION,
         OrganizationPermission.VIEW_MEMBERS,
         OrganizationPermission.VIEW_INVITATIONS,
@@ -64,6 +80,7 @@ ROLE_PERMISSIONS = {
     }),
 
     OrganizationRole.MEMBER: frozenset({
+
         OrganizationPermission.VIEW_ORGANIZATION,
         OrganizationPermission.VIEW_MEMBERS,
 
@@ -73,32 +90,53 @@ ROLE_PERMISSIONS = {
 }
 
 
+# ==================================================
+# CHECK PERMISSION
+# ==================================================
+
 def has_permission(
     role: str,
-    permission: OrganizationPermission,
+    permission: str,
 ) -> bool:
+
     """
     Check whether a role has a specific organization permission.
     """
 
     try:
         organization_role = OrganizationRole(role)
-    except ValueError:
+        organization_permission = OrganizationPermission(permission)
+
+    except (ValueError, TypeError):
         return False
 
-    return permission in ROLE_PERMISSIONS[organization_role]
+    permissions = ROLE_PERMISSIONS.get(
+        organization_role,
+        frozenset()
+    )
 
+    return organization_permission in permissions
+
+
+# ==================================================
+# GET ROLE PERMISSIONS
+# ==================================================
 
 def get_role_permissions(
     role: str,
 ) -> frozenset[OrganizationPermission]:
+
     """
     Return all permissions assigned to a role.
     """
 
     try:
         organization_role = OrganizationRole(role)
-    except ValueError:
+
+    except (ValueError, TypeError):
         return frozenset()
 
-    return ROLE_PERMISSIONS[organization_role]
+    return ROLE_PERMISSIONS.get(
+        organization_role,
+        frozenset()
+    )

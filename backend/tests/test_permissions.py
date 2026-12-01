@@ -1,3 +1,4 @@
+
 import unittest
 
 from app.permissions import (
@@ -81,6 +82,40 @@ class TestOrganizationPermissions(unittest.TestCase):
                 "invalid_role",
                 OrganizationPermission.VIEW_ORGANIZATION,
             )
+        )
+
+    def test_invalid_permission(self):
+        self.assertFalse(
+            has_permission(
+                OrganizationRole.MEMBER,
+                "invalid_permission",
+            )
+        )
+
+
+    def test_owner_has_all_defined_permissions(self):
+        from app.permissions import get_role_permissions
+
+        self.assertEqual(
+            get_role_permissions(OrganizationRole.OWNER),
+            frozenset(OrganizationPermission)
+        )
+
+    def test_invalid_role_returns_no_permissions(self):
+        from app.permissions import get_role_permissions
+
+        self.assertEqual(
+            get_role_permissions("unknown_role"),
+            frozenset()
+        )
+
+    def test_invalid_input_types_fail_safely(self):
+        self.assertFalse(
+            has_permission(None, OrganizationPermission.VIEW_ORGANIZATION)
+        )
+
+        self.assertFalse(
+            has_permission(OrganizationRole.MEMBER, None)
         )
 
 

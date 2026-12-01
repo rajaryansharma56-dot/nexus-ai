@@ -1,11 +1,14 @@
+
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.dependencies import get_db
 from app.models import User, OrganizationMember
+
 from app.permissions import (
     OrganizationPermission,
+    OrganizationRole,
     has_permission,
 )
 
@@ -50,7 +53,10 @@ def require_organization_permission(
         ),
     ) -> OrganizationMember:
 
-        if not has_permission(membership.role, permission):
+        if not has_permission(
+            membership.role,
+            permission,
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to perform this action.",
@@ -70,7 +76,7 @@ def get_organization_owner(
     Require the organization owner role.
     """
 
-    if membership.role != "owner":
+    if membership.role != OrganizationRole.OWNER:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the organization owner can perform this action.",
