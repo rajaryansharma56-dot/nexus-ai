@@ -3,6 +3,7 @@ from sqlalchemy import (
     Column,
     Integer,
     String,
+    Text,
     DateTime,
     Boolean,
     ForeignKey,
@@ -253,4 +254,97 @@ class OrganizationInvitation(Base):
     organization = relationship(
         "Organization",
         back_populates="invitations"
+    )
+
+
+# ==================================================
+# AI CONVERSATIONS
+# ==================================================
+
+class AIConversation(Base):
+    """Stores an organization's AI assistant conversations."""
+
+    __tablename__ = "ai_conversations"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    organization_id = Column(
+        Integer,
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    title = Column(
+        String(200),
+        nullable=False,
+        default="New conversation",
+        server_default="New conversation"
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False
+    )
+
+    messages = relationship(
+        "AIMessage",
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        order_by="AIMessage.created_at"
+    )
+
+
+# ==================================================
+# AI MESSAGES
+# ==================================================
+
+class AIMessage(Base):
+    """Stores individual messages in an AI conversation."""
+
+    __tablename__ = "ai_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    conversation_id = Column(
+        Integer,
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    role = Column(
+        String(20),
+        nullable=False
+    )
+
+    content = Column(
+        Text,
+        nullable=False
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+    conversation = relationship(
+        "AIConversation",
+        back_populates="messages"
     )
