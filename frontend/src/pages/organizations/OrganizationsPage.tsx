@@ -1,4 +1,3 @@
-
 import { useEffect, useState, type FormEvent } from "react";
 
 import {
@@ -29,6 +28,7 @@ import {
   inviteOrganizationMember,
   getOrganizationInvitations,
   revokeOrganizationInvitation,
+  updateOrganizationMemberRole,
   type Organization,
   type OrganizationMember,
   type OrganizationInvitation,
@@ -131,6 +131,7 @@ export default function OrganizationsPage() {
 
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
+  const [updatingMemberId, setUpdatingMemberId] = useState<number | null>(null);
 
   // ------------------------------------------------
   // INVITATION CREATION STATE
@@ -289,6 +290,70 @@ export default function OrganizationsPage() {
       );
     } finally {
       setIsLoadingMembers(false);
+    }
+  }
+
+  // ==================================================
+  // UPDATE ORGANIZATION MEMBER ROLE
+  // ==================================================
+
+  async function handleUpdateMemberRole(
+    organizationId: number,
+    userId: number,
+    role: "admin" | "member"
+  ) {
+    if (!accessToken) {
+      setError("Please sign in again.");
+      return;
+    }
+
+    const organization = organizations.find(
+      (item) => item.id === organizationId
+    );
+
+    if (organization?.role !== "owner") {
+      setError("Only organization owners can update member roles.");
+      return;
+    }
+
+    const targetMember = members.find(
+      (member) => member.user_id === userId
+    );
+
+    if (!targetMember || targetMember.role === "owner") {
+      setError("This member's role cannot be changed.");
+      return;
+    }
+
+    if (targetMember.role === role) return;
+
+    try {
+      setUpdatingMemberId(userId);
+      setError("");
+      setSuccess("");
+
+      await updateOrganizationMemberRole(
+        organizationId,
+        userId,
+        role,
+        accessToken
+      );
+
+      const updatedMembers = await getOrganizationMembers(
+        organizationId,
+        accessToken
+      );
+
+      setMembers(updatedMembers);
+      setSuccess("Member role updated successfully.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to update member role."
+      );
+    } finally {
+      setUpdatingMemberId(null);
     }
   }
 
@@ -784,9 +849,37 @@ export default function OrganizationsPage() {
                               </p>
                             </div>
 
-                            <span className="shrink-0 rounded-full border border-violet-400/15 bg-violet-400/10 px-3 py-1 text-xs capitalize text-violet-300">
-                              {member.role}
-                            </span>
+                            {organization.role === "owner" &&
+                            member.role !== "owner" ? (
+                              <div className="flex shrink-0 flex-col items-end gap-1">
+                                <select
+                                  value={member.role}
+                                  disabled={updatingMemberId === member.user_id}
+                                  onChange={(event) =>
+                                    void handleUpdateMemberRole(
+                                      organization.id,
+                                      member.user_id,
+                                      event.target.value as "admin" | "member"
+                                    )
+                                  }
+                                  aria-label={`Change role for ${member.name}`}
+                                  className="rounded-lg border border-violet-400/20 bg-slate-900 px-3 py-2 text-xs capitalize text-violet-300 outline-none transition focus:border-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <option value="admin">Admin</option>
+                                  <option value="member">Member</option>
+                                </select>
+
+                                {updatingMemberId === member.user_id && (
+                                  <span className="text-[10px] text-slate-400">
+                                    Updating...
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="shrink-0 rounded-full border border-violet-400/15 bg-violet-400/10 px-3 py-1 text-xs capitalize text-violet-300">
+                                {member.role}
+                              </span>
+                            )}
                           </div>
                         ))}
                       </div>

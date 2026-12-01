@@ -190,3 +190,28 @@ export async function revokeOrganizationInvitation(
 
   return response.json();
 }
+ // Update an organization member's role.
+export async function updateOrganizationMemberRole(
+  organizationId: number,
+  userId: number,
+  role: "admin" | "member",
+  accessToken: string
+): Promise<{ message: string; user_id: number; role: string }> {
+  const response = await fetch(
+    `${API_BASE_URL}/organizations/${organizationId}/members/${userId}/role`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ role }),
+    }
+  );
+
+  if (!response.ok) {
+    await handleApiError(response);
+  }
+
+  return response.json();
+}
