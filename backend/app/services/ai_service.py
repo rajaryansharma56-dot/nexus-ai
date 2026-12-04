@@ -1,4 +1,4 @@
-﻿import os
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -43,7 +43,7 @@ Your goal is to help users work smarter through NEXUS AI.
 """
 
 
-def generate_ai_response(messages: list):
+def generate_ai_response(messages: list, organization_context: dict | None = None):
     api_key = os.getenv("GROQ_API_KEY")
 
     if not api_key:
@@ -53,8 +53,20 @@ def generate_ai_response(messages: list):
 
     conversation_messages = [
         {"role": "system", "content": NEXUS_SYSTEM_PROMPT},
-        *messages,
     ]
+
+    if organization_context:
+        conversation_messages.append({
+            "role": "system",
+            "content": (
+                "Workspace context:\n"
+                f"Organization: {organization_context.get('organization_name', 'Unknown')}\n"
+                f"User role: {organization_context.get('user_role', 'Unknown')}\n"
+                "Use this context when relevant. Do not invent workspace data."
+            ),
+        })
+
+    conversation_messages.extend(messages)
 
     response = client.chat.completions.create(
         model="openai/gpt-oss-120b",

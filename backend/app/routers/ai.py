@@ -29,6 +29,10 @@ class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
 
 
+class ConversationUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
 def verify_organization_access(
     db: Session,
     organization_id: int,
@@ -121,6 +125,61 @@ def create_conversation(
     }
 
 
+
+@router.patch("/conversations/{conversation_id}")
+def rename_conversation(
+    conversation_id: int,
+    data: ConversationUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    conversation = get_accessible_conversation(
+        db,
+        conversation_id,
+        current_user.id,
+    )
+
+    new_title = data.title.strip()
+
+    if not new_title:
+        raise HTTPException(
+            status_code=422,
+            detail="Conversation title cannot be empty.",
+        )
+
+    conversation.title = new_title
+    conversation.updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(conversation)
+
+    return {
+        "id": conversation.id,
+        "title": conversation.title,
+        "organization_id": conversation.organization_id,
+        "updated_at": conversation.updated_at,
+    }
+
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def delete_conversation(
+    conversation_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    conversation = get_accessible_conversation(
+        db,
+        conversation_id,
+        current_user.id,
+    )
+
+    db.delete(conversation)
+    db.commit()
+
+    return None
+
+
 @router.get("/conversations/{conversation_id}/messages")
 def get_conversation_messages(
     conversation_id: int,
@@ -169,27 +228,6 @@ def send_conversation_message(
 
     user_content = data.content.strip()
 
-    organization = db.query(Organization).filter(
-        Organization.id == conversation.organization_id
-    ).first()
-
-    membership = db.query(OrganizationMember).filter(
-        OrganizationMember.organization_id == conversation.organization_id,
-        OrganizationMember.user_id == current_user.id,
-    ).first()
-
-    if not organization or not membership:
-        raise HTTPException(
-            status_code=403,
-            detail="Organization access could not be verified.",
-        )
-
-    organization_context = {
-        "organization_id": organization.id,
-        "organization_name": organization.name,
-        "user_role": membership.role,
-    }
-
     if not user_content:
         raise HTTPException(
             status_code=422,
@@ -216,6 +254,27 @@ def send_conversation_message(
         "role": "user",
         "content": user_content,
     })
+
+    organization = db.query(Organization).filter(
+        Organization.id == conversation.organization_id
+    ).first()
+
+    membership = db.query(OrganizationMember).filter(
+        OrganizationMember.organization_id == conversation.organization_id,
+        OrganizationMember.user_id == current_user.id,
+    ).first()
+
+    if not organization or not membership:
+        raise HTTPException(
+            status_code=403,
+            detail="Organization access could not be verified.",
+        )
+
+    organization_context = {
+        "organization_id": organization.id,
+        "organization_name": organization.name,
+        "user_role": membership.role,
+    }
 
     try:
         ai_content = generate_ai_response(messages, organization_context)
