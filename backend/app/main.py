@@ -1,4 +1,4 @@
-
+﻿
 import logging
 from datetime import datetime, timezone
 from html import escape
@@ -66,6 +66,7 @@ from app.invitation_service import (
 from app.email_service import send_email
 
 from app.routers.dashboard import router as dashboard_router
+from app.routers.ai import router as ai_router
 
 
 # ==================================================
@@ -132,6 +133,7 @@ app.add_middleware(
 # ==================================================
 
 app.include_router(dashboard_router)
+app.include_router(ai_router)
 
 
 # ==================================================
@@ -1059,3 +1061,4 @@ def delete_organization(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to delete organization.",
         )
+

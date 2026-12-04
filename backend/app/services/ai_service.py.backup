@@ -1,0 +1,29 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from groq import Groq
+
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE = BACKEND_DIR / ".env"
+
+load_dotenv(ENV_FILE)
+
+
+def generate_ai_response(messages: list):
+    api_key = os.getenv("GROQ_API_KEY")
+
+    if not api_key:
+        raise ValueError("Groq API key is not configured.")
+
+    client = Groq(api_key=api_key)
+
+    response = client.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=messages,
+        temperature=0.7,
+        max_tokens=2048,
+    )
+
+    return response.choices[0].message.content
