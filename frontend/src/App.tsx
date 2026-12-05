@@ -1,10 +1,11 @@
-
+﻿
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import DashboardLayout from "./layouts/DashboardLayout";
 import DashboardPage from "./pages/dashboard/DashboardPage";
 import LoginPage from "./pages/auth/LoginPage";
 import OrganizationsPage from "./pages/organizations/OrganizationsPage";
+import AIAssistantPage from "./pages/assistant/AIAssistantPage";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 function PlaceholderPage({ title }: { title: string }) {
@@ -30,10 +31,7 @@ function App() {
           <Route element={<DashboardLayout />}>
             <Route path="/" element={<DashboardPage />} />
 
-            <Route
-              path="/assistant"
-              element={<PlaceholderPage title="AI Assistant" />}
-            />
+            <Route path="/assistant" element={<AIAssistantPage />} />
 
             <Route
               path="/organizations"
@@ -62,3 +60,5 @@ function App() {
 }
 
 export default App;
+
+
