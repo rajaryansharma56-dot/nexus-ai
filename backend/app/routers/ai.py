@@ -59,7 +59,7 @@ def get_accessible_conversation(
         AIConversation.id == conversation_id
     ).first()
 
-    if not conversation:
+    if not conversation or conversation.user_id != user_id:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
     verify_organization_access(
@@ -81,7 +81,10 @@ def list_conversations(
 
     conversations = (
         db.query(AIConversation)
-        .filter(AIConversation.organization_id == organization_id)
+        .filter(
+            AIConversation.organization_id == organization_id,
+            AIConversation.user_id == current_user.id,
+        )
         .order_by(AIConversation.updated_at.desc())
         .all()
     )
