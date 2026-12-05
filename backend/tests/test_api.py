@@ -1668,5 +1668,140 @@ class TestNexusAPI(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
 
+
+    # --------------------------------------------------
+    # AI CONVERSATION SECURITY TESTS
+    # --------------------------------------------------
+
+    def create_shared_conversation(self):
+
+        owner_id = self.create_verified_user(
+            "ai-owner@example.com"
+        )
+
+        member_id = self.create_verified_user(
+            "ai-member@example.com"
+        )
+
+        organization_id = self.create_organization(
+            owner_id,
+            "AI Conversation Security Test",
+        )
+
+        self.add_organization_member(
+            organization_id,
+            member_id,
+            "member",
+        )
+
+        response = self.client.post(
+            "/ai/conversations",
+            json={
+                "organization_id": organization_id,
+                "title": "Private Conversation",
+            },
+            headers=self.get_auth_headers(owner_id),
+        )
+
+        self.assertEqual(response.status_code, 201)
+
+        conversation_id = response.json()["id"]
+
+        return owner_id, member_id, organization_id, conversation_id
+
+    def test_conversation_list_only_returns_current_users_conversations(self):
+
+        owner_id, member_id, organization_id, conversation_id = (
+            self.create_shared_conversation()
+        )
+
+        response = self.client.get(
+            f"/ai/conversations?organization_id={organization_id}",
+            headers=self.get_auth_headers(member_id),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+
+    def test_member_cannot_read_another_users_messages(self):
+
+        owner_id, member_id, organization_id, conversation_id = (
+            self.create_shared_conversation()
+        )
+
+        response = self.client.get(
+            f"/ai/conversations/{conversation_id}/messages",
+            headers=self.get_auth_headers(member_id),
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_member_cannot_rename_another_users_conversation(self):
+
+        owner_id, member_id, organization_id, conversation_id = (
+            self.create_shared_conversation()
+        )
+
+        response = self.client.patch(
+            f"/ai/conversations/{conversation_id}",
+            json={"title": "Unauthorized Rename"},
+            headers=self.get_auth_headers(member_id),
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_member_cannot_delete_another_users_conversation(self):
+
+        owner_id, member_id, organization_id, conversation_id = (
+            self.create_shared_conversation()
+        )
+
+        response = self.client.delete(
+            f"/ai/conversations/{conversation_id}",
+            headers=self.get_auth_headers(member_id),
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_member_cannot_send_message_to_another_users_conversation(self):
+
+        owner_id, member_id, organization_id, conversation_id = (
+            self.create_shared_conversation()
+        )
+
+        response = self.client.post(
+            f"/ai/conversations/{conversation_id}/messages",
+            json={"content": "Unauthorized message"},
+            headers=self.get_auth_headers(member_id),
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_non_member_cannot_create_conversation(self):
+
+        owner_id = self.create_verified_user(
+            "ai-organization-owner@example.com"
+        )
+
+        outsider_id = self.create_verified_user(
+            "ai-outsider@example.com"
+        )
+
+        organization_id = self.create_organization(
+            owner_id,
+            "Private AI Organization",
+        )
+
+        response = self.client.post(
+            "/ai/conversations",
+            json={
+                "organization_id": organization_id,
+                "title": "Unauthorized Conversation",
+            },
+            headers=self.get_auth_headers(outsider_id),
+        )
+
+        self.assertEqual(response.status_code, 403)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
