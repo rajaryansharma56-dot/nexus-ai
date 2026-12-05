@@ -288,6 +288,11 @@ def send_conversation_message(
             detail="AI service is temporarily unavailable. Please try again.",
         ) from exc
 
+    if (
+        not previous_messages
+        and conversation.title == "New conversation"
+    ):
+        conversation.title = user_content[:60].strip()
     user_message = AIMessage(
         conversation_id=conversation.id,
         role="user",
@@ -319,6 +324,8 @@ def send_conversation_message(
 
     return {
         "conversation_id": conversation.id,
+        "title": conversation.title,
+        "updated_at": conversation.updated_at,
         "user_message": {
             "id": user_message.id,
             "role": user_message.role,

@@ -66,7 +66,8 @@ def generate_ai_response(messages: list, organization_context: dict | None = Non
             ),
         })
 
-    conversation_messages.extend(messages)
+    MAX_HISTORY_MESSAGES = 20
+    conversation_messages.extend(messages[-MAX_HISTORY_MESSAGES:])
 
     response = client.chat.completions.create(
         model="openai/gpt-oss-120b",

@@ -1,4 +1,7 @@
-
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { useEffect, useState } from "react";
 import {
   Bot,
@@ -9,6 +12,7 @@ import {
   Building2,
   Sparkles,
   Pencil,
+  Trash2,
 } from "lucide-react";
 
 import { useAuth } from "../../contexts/AuthContext";
@@ -23,6 +27,7 @@ import {
   getAIMessages,
   sendAIMessage,
   renameAIConversation,
+  deleteAIConversation,
   type AIConversation,
   type AIMessage,
 } from "../../services/aiService";
@@ -218,6 +223,41 @@ export default function AIAssistantPage() {
       );
     }
   }
+  // DELETE CONVERSATION
+  async function handleDeleteConversation(conversation: AIConversation) {
+    if (!accessToken) return;
+
+    const confirmed = window.confirm(
+      `Delete "${conversation.title}"? This action cannot be undone.`
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setError("");
+
+      await deleteAIConversation(conversation.id, accessToken);
+
+      const remaining = conversations.filter(
+        (item) => item.id !== conversation.id
+      );
+
+      setConversations(remaining);
+
+      if (conversationId === String(conversation.id)) {
+        setConversationId(
+          remaining.length > 0 ? String(remaining[0].id) : ""
+        );
+        setMessages([]);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to delete conversation."
+      );
+    }
+  }
   // SEND MESSAGE
   async function handleSendMessage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -250,7 +290,8 @@ export default function AIAssistantPage() {
           conversation.id === Number(conversationId)
             ? {
                 ...conversation,
-                updated_at: new Date().toISOString(),
+                title: response.title,
+                updated_at: response.updated_at,
               }
             : conversation
         )
@@ -401,6 +442,16 @@ export default function AIAssistantPage() {
                     >
                       <Pencil size={14} />
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteConversation(conversation)}
+                      aria-label="Delete conversation"
+                      title="Delete conversation"
+                      className="mr-2 rounded-md p-2 text-slate-500 transition hover:bg-red-500/10 hover:text-red-400"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 ))}
               </div>
@@ -495,9 +546,45 @@ export default function AIAssistantPage() {
                       </div>
                     )}
 
-                    <p className="whitespace-pre-wrap break-words text-sm leading-7">
-                      {message.content}
-                    </p>
+                    {message.role === "assistant" ? (
+  <div className="prose prose-invert prose-sm max-w-none break-words prose-headings:text-white prose-p:text-slate-200 prose-strong:text-white prose-li:text-slate-200 prose-code:text-violet-300 prose-pre:bg-[#0b1220] prose-pre:border prose-pre:border-white/10 prose-a:text-violet-400 prose-blockquote:border-violet-500 prose-th:text-white prose-td:text-slate-300">
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        code({ className, children, ...props }) {
+          const match = /language-([\w-]+)/.exec(className || "");
+
+          return match ? (
+            <SyntaxHighlighter
+              style={vscDarkPlus}
+              language={match[1]}
+              PreTag="div"
+              customStyle={{
+                margin: "0.75rem 0",
+                padding: "1rem",
+                borderRadius: "0.75rem",
+                background: "#0b1220",
+                fontSize: "0.85rem",
+              }}
+            >
+              {String(children).replace(/\n$/, "")}
+            </SyntaxHighlighter>
+          ) : (
+            <code className={className} {...props}>
+              {children}
+            </code>
+          );
+        },
+      }}
+    >
+      {message.content}
+    </ReactMarkdown>
+  </div>
+) : (
+  <p className="whitespace-pre-wrap break-words text-sm leading-7">
+    {message.content}
+  </p>
+)}
                   </div>
                 </div>
               ))}
